@@ -8,7 +8,7 @@ include(FetchContent)
 if (DEFINED JUCE_LOCAL_DIR)
     add_subdirectory(${JUCE_LOCAL_DIR} juce)
 else()
-    FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
+    FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 7.0.12 GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
 endif()
 
@@ -24,6 +24,7 @@ juce_add_plugin(Opus17
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Instrument
+    VST3_AUTO_MANIFEST FALSE
     FORMATS VST3 Standalone)
 
 # The Lyddington impulse response (OpenAIR) is not in the repository until its licence is confirmed.

@@ -5,6 +5,13 @@ using SA = AudioProcessorValueTreeState::SliderAttachment;
 using BA = AudioProcessorValueTreeState::ButtonAttachment;
 
 namespace {
+Font fontOf(float size, bool bold = false) {
+   #if JUCE_MAJOR_VERSION >= 8
+    return Font(FontOptions(size, bold ? Font::bold : Font::plain));
+   #else
+    return Font(size, bold ? Font::bold : Font::plain);
+   #endif
+}
 void styleRotary(Slider& s) {
     s.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);
     s.setTextBoxStyle(Slider::TextBoxBelow, false, 80, 20);
@@ -13,7 +20,7 @@ void styleRotary(Slider& s) {
     s.setColour(Slider::textBoxOutlineColourId, Colours::transparentBlack);
 }
 void styleLabel(Label& l, float size = 14.f, Colour c = ui::ink, bool bold = false) {
-    l.setFont(FontOptions(size, bold ? Font::bold : Font::plain)); l.setColour(Label::textColourId, c);
+    l.setFont(fontOf(size, bold)); l.setColour(Label::textColourId, c);
 }
 // a draw stop: round knob with engraved name, pulled = on
 class DrawStop : public ToggleButton {
@@ -29,7 +36,7 @@ public:
         g.setColour(on ? ui::wood : Colour(0xff6d655a)); g.drawEllipse(c.reduced(3), 3.f);
         if (over) { g.setColour(Colours::white.withAlpha(0.08f)); g.fillEllipse(c); }
         g.setColour(Colour(0xff2a2018));
-        g.setFont(FontOptions(d * 0.17f, Font::bold));
+        g.setFont(fontOf(d * 0.17f, true));
         g.drawFittedText(getButtonText(), c.reduced(d * 0.15f).toNearestInt(), Justification::centred, 2);
     }
 };
@@ -41,7 +48,7 @@ public:
         const bool on = getToggleState();
         g.setColour(on ? ui::ok.withAlpha(0.25f) : ui::panel.brighter(0.1f)); g.fillRoundedRectangle(r, 6);
         g.setColour(on ? ui::ok : ui::muted); g.drawRoundedRectangle(r, 6, 1.5f);
-        g.setColour(ui::ink); g.setFont(FontOptions(15.f, Font::bold));
+        g.setColour(ui::ink); g.setFont(fontOf(15.f, true));
         g.drawText(getButtonText() + (on ? ": on" : ": off"), r, Justification::centred);
     }
 };
@@ -104,7 +111,7 @@ public:
     void paint(Graphics& g) override {
         g.fillAll(ui::bg);
         auto r = getLocalBounds().reduced(20);
-        g.setColour(ui::ink); g.setFont(FontOptions(18.f, Font::bold));
+        g.setColour(ui::ink); g.setFont(fontOf(18.f, true));
         g.drawText("Wind, live: from blower to pipe foot", r.removeFromTop(28), Justification::left);
         r.removeFromTop(6);
         struct Row { const char* name; const char* what; float v, scale; String text; Colour c; };
@@ -117,9 +124,9 @@ public:
         };
         for (auto& w : rows) drawRow(g, r.removeFromTop(34), w.name, w.what, w.v / w.scale, w.text, w.c);
         r.removeFromTop(16);
-        g.setColour(ui::ink); g.setFont(FontOptions(16.f, Font::bold));
+        g.setColour(ui::ink); g.setFont(fontOf(16.f, true));
         g.drawText("Pipes with wind (groove, foot, jet)", r.removeFromTop(24), Justification::left);
-        g.setFont(FontOptions(13.f));
+        g.setFont(fontOf(13.f));
         int shown = 0;
         for (int n = 0; n < o17::kNotes && shown < 10; ++n) {
             const float pg = proc.mGroove[size_t(n)].load(), pf = proc.mFoot[size_t(n)].load(), uj = proc.mJet[size_t(n)].load();
@@ -135,13 +142,13 @@ public:
     }
 private:
     static void drawRow(Graphics& g, Rectangle<int> r, const char* name, const char* what, float frac, const String& text, Colour c) {
-        g.setColour(ui::ink); g.setFont(FontOptions(15.f, Font::bold)); g.drawText(name, r.removeFromLeft(120), Justification::left);
-        g.setColour(ui::muted); g.setFont(FontOptions(12.f)); g.drawText(what, r.removeFromLeft(80), Justification::left);
+        g.setColour(ui::ink); g.setFont(fontOf(15.f, true)); g.drawText(name, r.removeFromLeft(120), Justification::left);
+        g.setColour(ui::muted); g.setFont(fontOf(12.f)); g.drawText(what, r.removeFromLeft(80), Justification::left);
         auto val = r.removeFromRight(90);
         auto bar = r.reduced(4, 9).toFloat();
         g.setColour(ui::panel); g.fillRoundedRectangle(bar, 3);
         g.setColour(c); g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * jlimit(0.f, 1.f, frac)), 3);
-        g.setColour(ui::ink); g.setFont(FontOptions(14.f)); g.drawText(text, val, Justification::right);
+        g.setColour(ui::ink); g.setFont(fontOf(14.f)); g.drawText(text, val, Justification::right);
     }
     static void drawMini(Graphics& g, Rectangle<int> r, const char* label, float frac, const String& text) {
         g.setColour(ui::muted); g.drawText(label, r.removeFromLeft(48), Justification::left);
