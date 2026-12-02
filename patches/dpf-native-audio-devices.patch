@@ -1,0 +1,546 @@
+diff --git a/distrho/DistrhoStandaloneUtils.hpp b/distrho/DistrhoStandaloneUtils.hpp
+index 8fffcdaa..45c0cc47 100644
+--- a/distrho/DistrhoStandaloneUtils.hpp
++++ b/distrho/DistrhoStandaloneUtils.hpp
+@@ -90,6 +90,32 @@ bool requestBufferSizeChange(uint newBufferSize);
+ */
+ bool requestMIDI();
+ 
++/* Opus17 patch: choosing the audio driver and device (native audio through RtAudio only) */
++
++/**
++   The output devices of every audio driver built in, one per line:
++   "<driver>\t<device name>\t<sample rates, comma separated, or empty if unknown>\t<d if the driver's default>".
++   ASIO drivers are listed by name only: they are not loaded to be probed.
++*/
++const char* getAudioDeviceList();
++
++/**
++   The device in use: "<driver>\t<device name>\t<sample rate>\t<buffer size>\t<message>",
++   where message says why the device asked for last is not the one in use (empty if it is).
++*/
++const char* getCurrentAudioDevice();
++
++/**
++   Reopen audio on this driver and device (names as in getAudioDeviceList), sample rate and buffer size.
++   If that fails, the previous device is reopened and false returned. The choice is remembered for the next start.
++*/
++bool requestAudioDevice(const char* driver, const char* device, uint sampleRate, uint bufferSize);
++
++/**
++   Open the control panel of the driver in use, if it has one (ASIO).
++*/
++bool showAudioDriverPanel();
++
+ /** @} */
+ 
+ // -----------------------------------------------------------------------------------------------------------
+diff --git a/distrho/src/DistrhoUtils.cpp b/distrho/src/DistrhoUtils.cpp
+index f029cacc..5530428e 100644
+--- a/distrho/src/DistrhoUtils.cpp
++++ b/distrho/src/DistrhoUtils.cpp
+@@ -404,6 +404,10 @@ uint getBufferSize() { return 0; }
+ bool requestAudioInput() { return false; }
+ bool requestBufferSizeChange(uint) { return false; }
+ bool requestMIDI() { return false; }
++const char* getAudioDeviceList() { return ""; }
++const char* getCurrentAudioDevice() { return ""; }
++bool requestAudioDevice(const char*, const char*, uint, uint) { return false; }
++bool showAudioDriverPanel() { return false; }
+ #endif
+ 
+ // --------------------------------------------------------------------------------------------------------------------
+diff --git a/distrho/src/jackbridge/JackBridge.cpp b/distrho/src/jackbridge/JackBridge.cpp
+index c4c44b54..67a59f27 100644
+--- a/distrho/src/jackbridge/JackBridge.cpp
++++ b/distrho/src/jackbridge/JackBridge.cpp
+@@ -76,6 +76,15 @@ typedef void* lib_t;
+ # ifdef RTAUDIO_API_TYPE
+ #  include "rtaudio/RtAudio.cpp"
+ # endif
++# ifdef __WINDOWS_ASIO__
++// Opus17 patch: ASIO driver names without loading the drivers, and the driver's control panel
++int dpf_asio_driver_count() { return drivers.asioGetNumDev(); }
++bool dpf_asio_driver_name(const int index, char* const name, const int size)
++{
++    return drivers.asioGetDriverName(index, name, size) == 0;
++}
++bool dpf_asio_control_panel() { return ASIOControlPanel() == ASE_OK; }
++# endif
+ # ifdef RTMIDI_API_TYPE
+ #  include "rtmidi/RtMidi.cpp"
+ # endif
+@@ -1296,6 +1305,13 @@ bool jackbridge_set_sample_rate_callback(jack_client_t* client, JackSampleRateCa
+ #elif defined(JACKBRIDGE_DIRECT)
+     return (jack_set_sample_rate_callback(client, srate_callback, arg) == 0);
+ #else
++    if (usingNativeBridge)
++    {
++        // Opus17 patch: the native bridge reports a new sample rate after a device change
++        nativeBridge->sampleRateCallback = srate_callback;
++        nativeBridge->jackSampleRateArg = arg;
++        return true;
++    }
+     if (usingRealJACK && getBridgeInstance().set_sample_rate_callback_ptr != nullptr)
+     {
+ # ifdef __WINE__
+@@ -2483,6 +2499,44 @@ bool requestMIDI()
+     return false;
+ }
+ 
++// Opus17 patch: choosing the audio driver and device
++
++const char* getAudioDeviceList()
++{
++#if !(defined(JACKBRIDGE_DUMMY) || defined(JACKBRIDGE_DIRECT))
++    if (usingNativeBridge)
++        return nativeBridge->getAudioDeviceList();
++#endif
++    return "";
++}
++
++const char* getCurrentAudioDevice()
++{
++#if !(defined(JACKBRIDGE_DUMMY) || defined(JACKBRIDGE_DIRECT))
++    if (usingNativeBridge)
++        return nativeBridge->getCurrentAudioDevice();
++#endif
++    return "";
++}
++
++bool requestAudioDevice(const char* const api, const char* const device, const uint sampleRate, const uint bufferSize)
++{
++#if !(defined(JACKBRIDGE_DUMMY) || defined(JACKBRIDGE_DIRECT))
++    if (usingNativeBridge)
++        return nativeBridge->requestAudioDevice(api, device, sampleRate, bufferSize);
++#endif
++    return false;
++}
++
++bool showAudioDriverPanel()
++{
++#if !(defined(JACKBRIDGE_DUMMY) || defined(JACKBRIDGE_DIRECT))
++    if (usingNativeBridge)
++        return nativeBridge->showAudioDriverPanel();
++#endif
++    return false;
++}
++
+ END_NAMESPACE_DISTRHO
+ 
+ #endif // JACKBRIDGE_SKIP_NATIVE_UTILS
+diff --git a/distrho/src/jackbridge/NativeBridge.hpp b/distrho/src/jackbridge/NativeBridge.hpp
+index c1fc610f..7d0e4b3f 100644
+--- a/distrho/src/jackbridge/NativeBridge.hpp
++++ b/distrho/src/jackbridge/NativeBridge.hpp
+@@ -56,6 +56,9 @@ struct NativeBridge {
+     JackBufferSizeCallback bufferSizeCallback;
+     void* jackProcessArg;
+     void* jackBufferSizeArg;
++    // Opus17 patch: the native bridge can change the sample rate (choosing another device)
++    JackSampleRateCallback sampleRateCallback = nullptr;
++    void* jackSampleRateArg = nullptr;
+ 
+     // Runtime buffers
+     enum PortMask {
+@@ -152,6 +155,12 @@ struct NativeBridge {
+     virtual bool requestBufferSizeChange(uint32_t) { return false; }
+     virtual bool requestMIDI() { return false; }
+ 
++    // Opus17 patch: choosing the audio driver and device (see DistrhoStandaloneUtils.hpp)
++    virtual const char* getAudioDeviceList() { return ""; }
++    virtual const char* getCurrentAudioDevice() { return ""; }
++    virtual bool requestAudioDevice(const char*, const char*, uint, uint) { return false; }
++    virtual bool showAudioDriverPanel() { return false; }
++
+     uint32_t getBufferSize() const noexcept
+     {
+         return bufferSize;
+diff --git a/distrho/src/jackbridge/RtAudioBridge.hpp b/distrho/src/jackbridge/RtAudioBridge.hpp
+index 926b3791..fa32db80 100644
+--- a/distrho/src/jackbridge/RtAudioBridge.hpp
++++ b/distrho/src/jackbridge/RtAudioBridge.hpp
+@@ -30,6 +30,10 @@
+ #elif defined(DISTRHO_OS_WINDOWS) && !defined(_MSC_VER)
+ # define __WINDOWS_WASAPI__
+ # define __WINDOWS_MM__
++# ifdef DPF_RTAUDIO_ASIO
++// Opus17 patch: ASIO as well (needs the ASIO SDK host files on the include path and compiled in)
++#  define __WINDOWS_ASIO__
++# endif
+ # define RTAUDIO_API_TYPE WINDOWS_WASAPI
+ # define RTMIDI_API_TYPE WINDOWS_MM
+ #else
+@@ -52,6 +56,19 @@
+ # include "../../extra/String.hpp"
+ # include "../../extra/ScopedDenormalDisable.hpp"
+ 
++# include <cstdio>
++# include <cstring>
++# include <cstdlib>
++# include <string>
++# include <vector>
++
++# ifdef __WINDOWS_ASIO__
++// Opus17 patch: defined in JackBridge.cpp, after RtAudio.cpp
++int dpf_asio_driver_count();
++bool dpf_asio_driver_name(int index, char* name, int size);
++bool dpf_asio_control_panel();
++# endif
++
+ using DISTRHO_NAMESPACE::ScopedDenormalDisable;
+ using DISTRHO_NAMESPACE::ScopedPointer;
+ using DISTRHO_NAMESPACE::String;
+@@ -83,9 +100,15 @@ struct RtAudioBridge : NativeBridge {
+         return RTAUDIO_VERSION;
+     }
+ 
++    // Opus17 patch: the driver and device asked for (empty: the system default), what is in use, and why not
++    std::string reqApi, reqDevice;
++    uint reqRate = 0;
++    std::string curApi, curDevice, message, lastError, deviceList, currentInfo;
++
+     bool open(const char* const clientName) override
+     {
+         name = clientName;
++        loadSettings();
+         return _open(false);
+     }
+ 
+@@ -282,14 +305,74 @@ struct RtAudioBridge : NativeBridge {
+         return ok;
+     }
+ 
+-    bool _open(const bool withInput, RtAudio* tryingAgain = nullptr)
++    // Opus17 patch: open the device asked for; if that fails, the system default as before
++    bool _open(const bool withInput)
++    {
++        if (!reqApi.empty())
++        {
++            if (_openWith(withInput, reqApi.c_str(), reqDevice.c_str(), reqRate, nullptr))
++            {
++                message.clear();
++                return true;
++            }
++            message = reqApi + " / " + reqDevice + ": " + lastError;
++        }
++        return _openWith(withInput, nullptr, nullptr, 0, nullptr);
++    }
++
++    static bool apiByDisplayName(const char* const displayName, RtAudio::Api& api)
++    {
++        std::vector<RtAudio::Api> apis;
++        RtAudio::getCompiledApi(apis);
++        for (size_t i = 0; i < apis.size(); ++i)
++            if (RtAudio::getApiDisplayName(apis[i]) == displayName) { api = apis[i]; return true; }
++        return false;
++    }
++
++    // a device of this API by name, with two outputs; -1 if not there
++    static int findDevice(RtAudio& rt, const RtAudio::Api api, const char* const deviceName)
++    {
++       #ifdef __WINDOWS_ASIO__
++        if (api == RtAudio::WINDOWS_ASIO)
++        {
++            // by name only: loading a driver to probe it can disturb it
++            char buf[64];
++            for (int i = 0, n = dpf_asio_driver_count(); i < n; ++i)
++                if (dpf_asio_driver_name(i, buf, sizeof(buf)) && std::strcmp(buf, deviceName) == 0) return i;
++            return -1;
++        }
++       #else
++        (void)api;
++       #endif
++        for (uint i = 0, n = rt.getDeviceCount(); i < n; ++i)
++        {
++            try {
++                const RtAudio::DeviceInfo info = rt.getDeviceInfo(i);
++                if (info.probed && info.outputChannels >= DISTRHO_PLUGIN_NUM_OUTPUTS_2 && info.name == deviceName) return (int)i;
++            } catch (...) {}
++        }
++        return -1;
++    }
++
++    // apiName == nullptr: the default API and device (DPF's original behaviour)
++    bool _openWith(const bool withInput, const char* const apiName, const char* const deviceName, const uint wantRate,
++                   RtAudio* const tryingAgain)
+     {
+         ScopedPointer<RtAudio> rtAudio;
++        RtAudio::Api api = RtAudio::RTAUDIO_API_TYPE;
++        if (apiName != nullptr && !apiByDisplayName(apiName, api))
++        {
++            lastError = "driver not available";
++            return false;
++        }
+ 
+         if (tryingAgain == nullptr)
+         {
+             try {
+-                rtAudio = new RtAudio(RtAudio::RTAUDIO_API_TYPE);
++                rtAudio = new RtAudio(api);
++            } catch (const RtAudioError& err) {
++                lastError = err.getMessage();
++                return false;
+             } DISTRHO_SAFE_EXCEPTION_RETURN("new RtAudio()", false);
+         }
+         else
+@@ -304,10 +387,21 @@ struct RtAudioBridge : NativeBridge {
+        #endif
+         RtAudio::StreamParameters* inParamsPtr = nullptr;
+ 
++        int deviceId = -1;
++        if (apiName != nullptr)
++        {
++            deviceId = findDevice(*rtAudio, api, deviceName);
++            if (deviceId < 0)
++            {
++                lastError = "device not found";
++                return false;
++            }
++        }
++
+        #if DISTRHO_PLUGIN_NUM_INPUTS > 0
+         if (withInput)
+         {
+-            inParams.deviceId = rtAudio->getDefaultInputDevice();
++            inParams.deviceId = deviceId >= 0 ? (uint)deviceId : rtAudio->getDefaultInputDevice();
+             inParams.nChannels = DISTRHO_PLUGIN_NUM_INPUTS_2;
+             inParamsPtr = &inParams;
+         }
+@@ -315,7 +409,7 @@ struct RtAudioBridge : NativeBridge {
+ 
+        #if DISTRHO_PLUGIN_NUM_OUTPUTS > 0
+         RtAudio::StreamParameters outParams;
+-        outParams.deviceId = tryingAgain != nullptr ? 1 : rtAudio->getDefaultOutputDevice();
++        outParams.deviceId = deviceId >= 0 ? (uint)deviceId : tryingAgain != nullptr ? 1 : rtAudio->getDefaultOutputDevice();
+         outParams.nChannels = DISTRHO_PLUGIN_NUM_OUTPUTS_2;
+         RtAudio::StreamParameters* const outParamsPtr = &outParams;
+        #else
+@@ -329,23 +423,46 @@ struct RtAudioBridge : NativeBridge {
+         * where RTAUDIO_MINIMIZE_LATENCY makes CoreAudio use very low latencies (around 15 samples).
+         * That has serious performance drawbacks, so we skip that here.
+         */
++       #ifdef __WINDOWS_ASIO__
++        // ASIO: the buffer size asked for (or the driver's preferred one for 0), not the driver's minimum
++        if (api != RtAudio::WINDOWS_ASIO)
++       #endif
+         opts.flags |= RTAUDIO_MINIMIZE_LATENCY;
+        #endif
+         opts.numberOfBuffers = 2;
+         opts.streamName = name.buffer();
+ 
++       #ifdef __WINDOWS_ASIO__
++        if (api != RtAudio::WINDOWS_ASIO)
++       #endif
++        if (rtAudioBufferFrames == 0)
++            rtAudioBufferFrames = 512;
++
+         try {
+-            rtAudio->openStream(outParamsPtr, inParamsPtr, RTAUDIO_FLOAT32, 48000, &rtAudioBufferFrames,
+-                                RtAudioCallback, this, &opts, nullptr);
++            rtAudio->openStream(outParamsPtr, inParamsPtr, RTAUDIO_FLOAT32, wantRate != 0 ? wantRate : 48000,
++                                &rtAudioBufferFrames, RtAudioCallback, this, &opts, nullptr);
+         } catch (const RtAudioError& err) {
+            #if DISTRHO_PLUGIN_NUM_OUTPUTS > 0
+-            if (outParams.deviceId == 0 && rtAudio->getDeviceCount() > 1)
+-                return _open(withInput, rtAudio.release());
++            if (apiName == nullptr && outParams.deviceId == 0 && rtAudio->getDeviceCount() > 1)
++                return _openWith(withInput, nullptr, nullptr, 0, rtAudio.release());
+            #endif
++            lastError = err.getMessage();
+             d_safe_exception(err.getMessage().c_str(), __FILE__, __LINE__);
+             return false;
+         } DISTRHO_SAFE_EXCEPTION_RETURN("rtAudio->openStream()", false);
+ 
++        curApi = RtAudio::getApiDisplayName(api);
++       #ifdef __WINDOWS_ASIO__
++        if (api == RtAudio::WINDOWS_ASIO)
++            curDevice = deviceName != nullptr ? deviceName : "";
++        else
++       #endif
++        {
++            try {
++                curDevice = rtAudio->getDeviceInfo(outParams.deviceId).name;
++            } catch (...) { curDevice.clear(); }
++        }
++
+         handle = rtAudio;
+         bufferSize = rtAudioBufferFrames;
+         sampleRate = handle->getStreamSampleRate();
+@@ -353,6 +470,161 @@ struct RtAudioBridge : NativeBridge {
+         return true;
+     }
+ 
++    // ---------------------------------------------------------------------------------------------------------------
++    // Opus17 patch: choosing the driver and device
++
++    const char* getAudioDeviceList() override
++    {
++        deviceList.clear();
++        std::vector<RtAudio::Api> apis;
++        RtAudio::getCompiledApi(apis);
++        for (size_t a = 0; a < apis.size(); ++a)
++        {
++            const std::string apiName = RtAudio::getApiDisplayName(apis[a]);
++           #ifdef __WINDOWS_ASIO__
++            if (apis[a] == RtAudio::WINDOWS_ASIO)
++            {
++                char buf[64];
++                for (int i = 0, n = dpf_asio_driver_count(); i < n; ++i)
++                    if (dpf_asio_driver_name(i, buf, sizeof(buf)))
++                        deviceList += apiName + "\t" + buf + "\t\t\n";
++                continue;
++            }
++           #endif
++            try {
++                RtAudio rt(apis[a]);
++                const uint def = rt.getDefaultOutputDevice();
++                for (uint i = 0, n = rt.getDeviceCount(); i < n; ++i)
++                {
++                    const RtAudio::DeviceInfo info = rt.getDeviceInfo(i);
++                    if (!info.probed || info.outputChannels < DISTRHO_PLUGIN_NUM_OUTPUTS_2) continue;
++                    std::string rates;
++                    for (size_t r = 0; r < info.sampleRates.size(); ++r)
++                        rates += (r ? "," : "") + std::to_string(info.sampleRates[r]);
++                    deviceList += apiName + "\t" + info.name + "\t" + rates + "\t" + (i == def ? "d" : "") + "\n";
++                }
++            } catch (...) {}
++        }
++        return deviceList.c_str();
++    }
++
++    const char* getCurrentAudioDevice() override
++    {
++        currentInfo.clear();
++        if (handle != nullptr)
++            currentInfo = curApi + "\t" + curDevice + "\t" + std::to_string(sampleRate) + "\t" + std::to_string(bufferSize);
++        else
++            currentInfo = "\t\t0\t0";
++        currentInfo += "\t" + message;
++        return currentInfo.c_str();
++    }
++
++    bool requestAudioDevice(const char* const apiName, const char* const deviceName, const uint rate, const uint frames) override
++    {
++        DISTRHO_SAFE_ASSERT_RETURN(apiName != nullptr && deviceName != nullptr, false);
++        const uint oldRate = sampleRate, oldBufferSize = bufferSize;
++        const std::string oldApi = reqApi, oldDevice = reqDevice;
++        const uint oldReqRate = reqRate, oldNext = nextBufferSize;
++
++        if (handle != nullptr)
++        {
++            deactivate();
++            close();
++        }
++
++        nextBufferSize = frames;
++        const bool ok = _openWith(captureEnabled, apiName, deviceName, rate, nullptr);
++        if (ok)
++        {
++            reqApi = apiName; reqDevice = deviceName; reqRate = rate;
++            message.clear();
++            saveSettings();
++        }
++        else
++        {
++            message = std::string(apiName) + " / " + deviceName + ": " + lastError;
++            const std::string keep = message;
++            reqApi = oldApi; reqDevice = oldDevice; reqRate = oldReqRate; nextBufferSize = oldNext;
++            _open(captureEnabled);
++            message = keep;
++        }
++
++        if (handle == nullptr)
++            return false;
++        if (bufferSize != oldBufferSize && bufferSizeCallback != nullptr)
++            bufferSizeCallback(bufferSize, jackBufferSizeArg);
++        if (sampleRate != oldRate && sampleRateCallback != nullptr)
++            sampleRateCallback(sampleRate, jackSampleRateArg);
++        activate();
++        return ok;
++    }
++
++    bool showAudioDriverPanel() override
++    {
++       #ifdef __WINDOWS_ASIO__
++        if (handle != nullptr && curApi == RtAudio::getApiDisplayName(RtAudio::WINDOWS_ASIO))
++            return dpf_asio_control_panel();
++       #endif
++        return false;
++    }
++
++    // the choice is kept in a small text file: driver, device, sample rate, buffer size (one per line)
++    FILE* openSettings(const char* const mode) const
++    {
++       #ifdef DISTRHO_OS_WINDOWS
++        const wchar_t* const base = _wgetenv(L"APPDATA");
++        if (base == nullptr) return nullptr;
++        std::wstring path(base);
++        path += L"\\";
++        for (const char* c = name.buffer(); *c != '\0'; ++c) path += (wchar_t)(unsigned char)*c;
++        path += L"-audio.txt";
++        std::wstring wmode;
++        for (const char* c = mode; *c != '\0'; ++c) wmode += (wchar_t)*c;
++        return _wfopen(path.c_str(), wmode.c_str());
++       #else
++        std::string path;
++        const char* const home = std::getenv("HOME");
++       #ifdef DISTRHO_OS_MAC
++        if (home == nullptr) return nullptr;
++        path = std::string(home) + "/Library/Preferences";
++       #else
++        if (const char* const xdg = std::getenv("XDG_CONFIG_HOME")) path = xdg;
++        else if (home != nullptr) path = std::string(home) + "/.config";
++        else return nullptr;
++       #endif
++        path += "/" + std::string(name.buffer()) + "-audio.txt";
++        return std::fopen(path.c_str(), mode);
++       #endif
++    }
++
++    void loadSettings()
++    {
++        FILE* const f = openSettings("rb");
++        if (f == nullptr) return;
++        std::string lines[4];
++        int i = 0, c;
++        while (i < 4 && (c = std::fgetc(f)) != EOF)
++        {
++            if (c == '\n') ++i;
++            else if (c != '\r') lines[i] += (char)c;
++        }
++        std::fclose(f);
++        reqApi = lines[0];
++        reqDevice = lines[1];
++        reqRate = (uint)std::strtoul(lines[2].c_str(), nullptr, 10);
++        nextBufferSize = (uint)std::strtoul(lines[3].c_str(), nullptr, 10);
++        if (reqApi.empty() && nextBufferSize == 0)
++            nextBufferSize = 512;
++    }
++
++    void saveSettings() const
++    {
++        FILE* const f = openSettings("wb");
++        if (f == nullptr) return;
++        std::fprintf(f, "%s\n%s\n%u\n%u\n", reqApi.c_str(), reqDevice.c_str(), reqRate, nextBufferSize);
++        std::fclose(f);
++    }
++
+     static int RtAudioCallback(void* const outputBuffer,
+                               #if DISTRHO_PLUGIN_NUM_INPUTS > 0
+                                void* const inputBuffer,
+diff --git a/distrho/src/jackbridge/rtaudio/RtAudio.cpp b/distrho/src/jackbridge/rtaudio/RtAudio.cpp
+index addfc0a6..3d9c7fb6 100644
+--- a/distrho/src/jackbridge/rtaudio/RtAudio.cpp
++++ b/distrho/src/jackbridge/rtaudio/RtAudio.cpp
+@@ -3009,7 +3009,9 @@ bool RtApiAsio :: probeDeviceOpen( unsigned int device, StreamMode mode, unsigne
+     // because ASIO does not allow multiple devices to run at the same
+     // time.  Thus, we'll probe the system before opening a stream and
+     // save the results for use by getDeviceInfo().
+-    this->saveDeviceInfo();
++    // Opus17 patch: not done - it loads every installed ASIO driver on every open, and DPF's bridge
++    // never asks an ASIO stream for device info (it lists ASIO drivers by name only).
++    // this->saveDeviceInfo();
+ 
+     if ( !drivers.loadDriver( driverName ) ) {
+       errorStream_ << "RtApiAsio::probeDeviceOpen: unable to load driver (" << driverName << ").";

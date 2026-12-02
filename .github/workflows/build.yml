@@ -1,27 +1,228 @@
-name: build
+name: Build
+
+# After 78Hz/pipe's workflow: every push to main builds Windows, macOS and Linux, and puts the zips on the
+# "latest build" release (tag `preview`), so this link always downloads the newest Windows build:
+# https://github.com/78Hz/opus17/releases/latest/download/Opus17-windows-x64.zip
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+# A newer push to main supersedes a build still running: only the newest build reaches the "latest" release, so an
+# older run finishing late can never put its zips over a newer one's.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-22.04
+            slug: linux-x64
+            shell: bash
+          - name: macOS universal
+            os: macos-latest
+            slug: macos-universal
+            shell: bash
+          - name: Windows x64
+            os: windows-latest
+            slug: windows-x64
+            shell: msys2 {0}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Keep line endings as committed (the DPF patch needs them)
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Windows toolchain (MSYS2 MinGW)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja zip git
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          # The runner's default (Azure) package mirror has been unreachable for long stretches;
+          # use the main Ubuntu archive for this job (the runner's own mirror stays last).
+          printf 'http://archive.ubuntu.com/ubuntu/\tpriority:1\nhttp://security.ubuntu.com/ubuntu/\tpriority:2\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:3\n' | sudo tee /etc/apt/apt-mirrors.txt
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev pulseaudio
+
+      - name: Configure
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          else
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          fi
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      # Checks: every build is packaged for listening even when a check fails; the release gate at the end stops
+      # a versioned release.
+      - name: The room (impulse response loading, level, swapping)
+        if: runner.os == 'Linux'
+        id: room
+        continue-on-error: true
+        run: |
+          python3 tests/make_test_ir.py test_ir.wav
+          g++ -O2 -std=c++17 -DPFFFT_STATIC_DEFINE -Iplugin -Iengine -Ithird_party/pffft tests/room_test.cpp build/libo17_pffft.a -o room_test
+          ./room_test test_ir.wav
+
+      - name: Load the built CLAP and play it (parameters, chord, pitch across the compass, state, room)
+        if: runner.os == 'Linux'
+        id: clap
+        continue-on-error: true
+        run: |
+          g++ -O1 -std=c++17 -Idpf/distrho/src/clap -Iengine tests/clap_test.cpp -o clap_test -ldl
+          ./clap_test build/bin/Opus17.clap "$PWD/test_ir.wav"
+
+      - name: Standalone audio (device list, switching, fallback, remembered choice) on a virtual sound server
+        if: runner.os == 'Linux'
+        id: native
+        continue-on-error: true
+        run: |
+          pulseaudio --daemonize=yes --exit-idle-time=-1 -n --load="module-null-sink sink_name=nullsink" --load="module-native-protocol-unix"
+          sleep 1
+          g++ -std=c++17 -O1 -DHAVE_RTAUDIO -DHAVE_ALSA -DHAVE_PULSEAUDIO -DHAVE_JACK -Iplugin -Idpf/distrho -Idpf/distrho/src \
+            tests/native_audio_test.cpp -o native_audio_test -lasound -lpulse-simple -lpulse -lpthread -ldl
+          ./native_audio_test
+
+      - name: The ASIO SDK files are Steinberg's (compared with the SDK from steinberg.net)
+        if: runner.os == 'Linux'
+        id: asio
+        continue-on-error: true
+        run: python3 tools/check_asiosdk.py
+
+      - name: Sign (macOS, ad-hoc)
+        if: runner.os == 'macOS'
+        run: |
+          for b in build/bin/Opus17.clap build/bin/Opus17.vst3; do
+            if [ -e "$b" ]; then codesign --force --deep --sign - "$b"; fi
+          done
+          for lib in build/bin/Opus17.lv2/*.dylib; do codesign --force --sign - "$lib"; done
+          [ -f build/bin/Opus17 ] && codesign --force --sign - build/bin/Opus17 || true
+          ls -la build/bin
+
+      - name: Package
+        run: |
+          mkdir -p "dist/Opus17/licences"
+          cp -R build/bin/Opus17.clap build/bin/Opus17.vst3 build/bin/Opus17.lv2 "dist/Opus17/"
+          for s in Opus17.exe Opus17; do [ -f "build/bin/$s" ] && cp "build/bin/$s" "dist/Opus17/" || true; done
+          cp README.md "dist/Opus17/"
+          cp resources/OFL-IBMPlexSansCondensed.txt "dist/Opus17/licences/IBMPlexSansCondensed-OFL.txt"
+          cp third_party/pffft/LICENSE.txt "dist/Opus17/licences/pffft.txt"
+          cp dpf/LICENSE "dist/Opus17/licences/DPF-ISC.txt"
+          cp dpf/distrho/src/jackbridge/rtaudio/LICENSE "dist/Opus17/licences/RtAudio.txt"
+          cp dpf/distrho/src/jackbridge/rtmidi/LICENSE "dist/Opus17/licences/RtMidi.txt"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp LICENSE "dist/Opus17/licences/GPL-3.0.txt"
+            cp third_party/asiosdk/LICENSE.txt "dist/Opus17/licences/ASIO-SDK.txt"
+          fi
+          cd dist
+          zip -r -y ../Opus17-${{ matrix.slug }}.zip "Opus17"
+
+      # uploaded as the zip itself (not zipped again by the artifact store): the download is one zip,
+      # which keeps the macOS bundles' symlinks and permissions
+      - uses: actions/upload-artifact@v7
+        with:
+          retention-days: 1   # kept a day: the zips live on the preview release
+          path: Opus17-${{ matrix.slug }}.zip
+          archive: false
+
+      # every main build goes on the "latest build" release (tag `preview`) as it is made, whether or not every
+      # check passed, under a name that never changes, so the same link always downloads the newest build:
+      # https://github.com/<repo>/releases/latest/download/Opus17-<platform>.zip
+      - name: On the latest build (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create preview --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Opus17 (latest build)" --notes "Latest build" --latest || true
+          gh release upload preview "Opus17-${{ matrix.slug }}.zip" --repo "$GITHUB_REPOSITORY" --clobber
+
+      # Release gate: a check that failed above fails the job here, after the packages are uploaded, so
+      # the build can be downloaded and listened to but no versioned release is published from it
+      - name: Release gate (all checks passed)
+        run: |
+          echo "room ${{ steps.room.outcome }}, clap ${{ steps.clap.outcome }}, native audio ${{ steps.native.outcome }}, asio sdk ${{ steps.asio.outcome }}"
+          test "${{ steps.room.outcome }}" != failure && test "${{ steps.clap.outcome }}" != failure && test "${{ steps.native.outcome }}" != failure && test "${{ steps.asio.outcome }}" != failure
+
+  release:
+    name: Publish release
+    needs: build
+    # every push to main refreshes the release for the version in CMakeLists.txt
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
-      - name: Build VST3 and standalone
-        run: cmake --build build --config Release --target Opus17_VST3 Opus17_Standalone --parallel
-      - name: Package
-        shell: pwsh
+      - name: The files of this build (from the preview release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item -Recurse "build/Opus17_artefacts/Release/VST3/Opus 17.vst3" "out/Opus 17.vst3"
-          Copy-Item "build/Opus17_artefacts/Release/Standalone/Opus 17.exe" "out/Opus 17.exe"
-          Copy-Item README.md out/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Opus17-windows-x64
-          path: out
+          mkdir -p artifacts && cd artifacts
+          gh release download preview --repo "$GITHUB_REPOSITORY" --pattern "Opus17-*.zip"
+          ls -la
+      - name: Create or refresh the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(sed -nE 's/^project\(opus17 VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          TAG="v${VER}"
+          NOTES="Opus17 for Windows (x64), macOS (Apple Silicon + Intel) and Linux (x64): CLAP, VST3, LV2 and the standalone program (ASIO and WASAPI on Windows). Download the zip for your system; install steps are in the README. The Windows standalone contains the Steinberg ASIO SDK under its GPLv3 option and is distributed under the GPL version 3; its source is this repository at ${GITHUB_SHA::7}. Built from ${GITHUB_SHA::7}."
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" $(find artifacts -type f -name "Opus17-*.zip") \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Opus17 $TAG" \
+            --notes "$NOTES" --latest=false
+
+  preview:
+    name: Mark the latest build
+    needs: build
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point the release at this commit, say what is in it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ needs.build.result }}
+        run: |
+          SHA7=${GITHUB_SHA::7}
+          # the tag follows the build, so the release's source code is this commit's too
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/preview" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          # a platform that did not build this time keeps its last zip: say so, by its upload time
+          START=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -q .run_started_at)
+          OLD=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/preview" -q "[.assets[] | select(.updated_at < \"$START\") | .name] | join(\", \")")
+          if [ "$RESULT" = success ]; then CHECKS="Every check passed."; else CHECKS="Some checks did not pass (the run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID); the program and plugins built and are here to listen to."; fi
+          NOTE="The newest build of Opus17, from $SHA7 on main. Download the zip for your system (CLAP, VST3, LV2 and the standalone program; ASIO and WASAPI on Windows); install steps are in the README. The Windows standalone contains the Steinberg ASIO SDK under its GPLv3 option and is distributed under the GPL version 3; its source is this repository at $SHA7. $CHECKS"
+          [ -n "$OLD" ] && NOTE="$NOTE Not rebuilt this time, still from an earlier build: $OLD."
+          NAMES=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/preview" -q '[.assets[].name] | join(" ")')
+          MISSING=""; for f in Opus17-windows-x64.zip Opus17-macos-universal.zip Opus17-linux-x64.zip; do case " $NAMES " in *" $f "*) ;; *) MISSING="$MISSING $f" ;; esac; done
+          [ -n "$MISSING" ] && NOTE="$NOTE Missing (did not build):$MISSING."
+          gh release edit preview --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "Opus17 latest build ($SHA7)" --notes "$NOTE"

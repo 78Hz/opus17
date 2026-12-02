@@ -1,4 +1,5 @@
 build/
+build-*/
 cmake-build*/
 resources/*.wav
 .DS_Store
