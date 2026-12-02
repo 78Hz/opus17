@@ -75,7 +75,7 @@ Opus 17 is free software under the **GNU General Public License, version 3** (`L
 Built with:
 - [DPF](https://github.com/DISTRHO/DPF) (ISC licence), with a local patch (`patches/dpf-native-audio-devices.patch`): choosing the standalone's driver and device, and ASIO on Windows. DPF includes RtAudio and RtMidi by Gary P. Scavone (MIT-style licences).
 - [PFFFT](https://github.com/marton78/pffft) (BSD-style licence), `third_party/pffft`.
-- Steinberg ASIO SDK 2.3.4 (GPLv3 option): the host files only, `third_party/asiosdk`. They were taken from a copy on GitHub (jcelerier/asio-2, commit `496a076`, "initial commit of version 2.3.4"), because steinberg.net could not be reached when they were added. `tools/check_asiosdk.py` compares them byte for byte with the SDK downloaded from Steinberg, and the build runs that check.
+- Steinberg ASIO SDK 2.3.4 (GPLv3 option): the host files only, `third_party/asiosdk`. They were taken from a copy on GitHub (jcelerier/asio-2, commit `496a076`, "initial commit of version 2.3.4"), because steinberg.net could not be reached when they were added. That copy differed from Steinberg's files only in line endings (LF for CRLF), which were restored. `tools/check_asiosdk.py` compares the files byte for byte with Steinberg's `ASIO-SDK_2.3.4_2025-10-15.zip` (downloaded from steinberg.net by every build).
 - IASIOThiscallResolver (public domain; from RtAudio 5.1.0), `third_party/iasiothiscallresolver`.
 - IBM Plex Sans Condensed (SIL Open Font License 1.1), `resources/OFL-IBMPlexSansCondensed.txt`.
 - The convolver (`plugin/Convolver.hpp`), WAV reader (`plugin/Wav.hpp`) and interface style come from 78Hz/pipe.

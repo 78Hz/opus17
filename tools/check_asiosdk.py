@@ -2,9 +2,10 @@
 """Checks that the ASIO SDK files in third_party/asiosdk are Steinberg's, byte for byte.
 
 They were taken from a copy of ASIO SDK 2.3.4 on GitHub (jcelerier/asio-2, commit 496a076, "initial commit of
-version 2.3.4"), because steinberg.net could not be reached when they were added. This downloads the SDK from
-Steinberg (https://www.steinberg.net/asiosdk, which redirects to the current zip) and compares every file.
-Line endings are compared as they are: a difference of any kind fails.
+version 2.3.4"), because steinberg.net could not be reached when they were added; that copy had LF line endings
+where Steinberg's files have CRLF, which were then restored. This downloads the SDK from Steinberg
+(https://www.steinberg.net/asiosdk, which redirects to the current zip) and compares every file byte for byte,
+line endings included: a difference of any kind fails.
 
   python3 tools/check_asiosdk.py [--zip path/to/downloaded.zip]
 """
@@ -13,6 +14,8 @@ import argparse, hashlib, io, os, sys, urllib.request, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.path.join(HERE, "..", "third_party", "asiosdk")
 URL = "https://www.steinberg.net/asiosdk"
+# the zip the files were checked against: ASIO-SDK_2.3.4_2025-10-15.zip, as downloaded by the build on 2026-12-03
+PINNED_SHA256 = "d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca"
 
 
 def main():
@@ -27,7 +30,8 @@ def main():
         with urllib.request.urlopen(req, timeout=60) as r:
             print("downloaded", r.geturl())
             data = r.read()
-    print("zip sha256", hashlib.sha256(data).hexdigest(), len(data), "bytes")
+    sha = hashlib.sha256(data).hexdigest()
+    print("zip sha256", sha, len(data), "bytes", "(the zip checked before)" if sha == PINNED_SHA256 else "(NOT the zip checked before: a new SDK?)")
     if a.save:
         open(a.save, "wb").write(data)
     z = zipfile.ZipFile(io.BytesIO(data))
