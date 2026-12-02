@@ -98,7 +98,7 @@ Every stop takes its scales from the Opus 14 sheet named in the last column (Pas
 | Stop | Construction | Opus 14 source |
 |---|---|---|
 | Subbass 16' | stopped wood | Ped Subbass 16' |
-| Praestant 16' | open wood | Ped Praestant 16' (see 12, Haskell) |
+| Praestant 16' | open wood; Haskell basses C–B (4.4) | Ped Praestant 16' |
 | Octave 8' | open cylindrical, metal | Ped Octave 8' |
 | Gedeckt 8' | stopped | Ped Gedeckt 8' |
 | Choralbass 4' | open cylindrical | Ped Octave 4' |
@@ -186,6 +186,9 @@ The jet's constants (convection ratio, growth rate, source spacing, vortex contr
 - **Harmonic flutes** (Flûte harmonique from c², Octavin from c⁰): body of double length with a small hole near the middle. Speaking on the second mode must emerge from the geometry and wind, not be forced. **ASSUMPTION:** hole size and position, which Opus 14's sheets do not give; standard practice, to be sourced.
 - **Celeste:** a Gamba rank of its own, tuned sharp by its slide. Default about +6 cents (≈ 1 beat per second at c¹), editable.
 - **Rohrflöte 4' above c♯³:** open tapered, as Opus 14's note says.
+- **Haskell basses** (Pedal Praestant 16', C–B; full length from c⁰): an open pipe with a narrower inner tube, closed at its top and open at its bottom, hanging inside its upper end (Haskell's patent, 1910; Pykett, *Helpers and Haskells*, 2022). The pipe speaks as an open pipe about as long as the main pipe plus the inner tube, at about half the height, with a stronger 2nd harmonic and more upper harmonics than a full-length pipe. Modelled in the transmission line as a branch: below the inner tube's mouth the bore splits into the annulus (open at the top) and the inner tube (closed at the top). Lowest octave only, as is common practice where height is short; Opus 14's sheet marks the rank "Wood Haskell" but gives no inner-tube dimensions or extent.
+  - **ASSUMPTION:** inner-tube area equal to the annulus area and its top projecting slightly above the main pipe (the patent's rules); the inner-tube length chosen so the main pipe stands at the case height of the layout (2.3). Inner-tube length, area and the tuning sleeve at its foot are voicing parts (1.2).
+  - **Validation first:** the model must reproduce Pykett's measured pipe (*Experiments on a Haskell organ pipe*, 2022): main pipe 1 293 × 49 mm speaking 120.2 Hz alone and 100.0 Hz with a 303 × 32 mm inner tube, and its 2nd harmonic rising by at least 10 dB relative to the fundamental.
 
 ---
 
@@ -353,12 +356,12 @@ Removed from OpusXIV: Tuning, Expression, Voicing (voicing is now part of buildi
 
 | Item | Plan |
 |---|---|
-| Opus 14 Pedal Praestant 16' is a wood **Haskell** bass (an inner tube shortens the pipe) | first builds: plain open wood; Haskell as a geometry option later |
+| Haskell basses: Opus 14's inner-tube dimensions are not published | patent rules and case height (4.4), validated on Pykett's measured pipe; prototyped in phase 3 |
 | Harmonic-flute hole size and position | from 19th-century French practice; to be sourced |
 | Beards, nicking, swell box | simplified models, stated as such; sources to be found |
 | Reed tongue widths and curvatures | designed from tongue mechanics in phase 4 |
 | Wind-sensitivity band (10.1) | sourced from published measurements before it is enforced |
-| Self-oscillating flues and reeds may prove fragile | prototype the hard families first (harmonic flutes, narrow strings, large stopped basses, reeds); rule 1.3 applies |
+| Self-oscillating flues and reeds may prove fragile | prototype the hard families first (harmonic flutes, narrow strings, large stopped basses, Haskell basses, reeds); rule 1.3 applies |
 | The default IR is downloaded at build time from OpenAIR | CI fetches it; local builds without it have a dry output only |
 | Licence of this repository | to be chosen by the owner |
 
@@ -378,7 +381,7 @@ Not kept: the live tuner and its trim cache, rank balance offsets, the speaking-
 |---|---|---|---|
 | 1 | Specification | this document | approved |
 | 2 | Wind system | wind network, tests, plots of blower-off, chords, tremulant | 3.3 behaviour shown, no sound yet |
-| 3 | Flue prototypes | one pipe per flue family at C, c¹, c³, voiced and tuned | 10.1 and 10.3 pass for them — **go/no-go** |
+| 3 | Flue prototypes | one pipe per flue family at C, c¹, c³, voiced and tuned; Haskell bass (Pykett's pipe, then Praestant 16' C) | 10.1 and 10.3 pass for them — **go/no-go** |
 | 4 | Reed prototypes | Trumpet, Trompette, Oboe, Vox humana, Posaune at C, c¹, c³ | as phase 3 |
 | 5 | The whole organ | offline voicer, Opus 17 instrument file, regulation | 10.1–10.3 pass for all 1 560 pipes |
 | 6 | Real-time engine | threading, budget, rebuild path | 8 and 10.4 pass |
@@ -400,7 +403,9 @@ Each phase ends with WAV renders and a short report: what passed, what failed an
 - Levine, H. & Schwinger, J. (1948). On the radiation of sound from an unflanged circular pipe. *Phys. Rev.* 73.
 - Ising, H. (1971). The voicing criterion for flue pipes (the "Ising number"); as presented in Fletcher & Rossing (1998), ch. 17.
 - Hirschberg, A. et al. (1990). A quasi-stationary model of air flow in the reed channel of single-reed woodwind instruments. *Acustica* 70.
-- Pykett, C. Articles on organ physics (pallet sizes; voicing of flue pipes; physical modelling of flue pipes), pykett.org.uk.
+- Pykett, C. Articles on organ physics (pallet sizes; voicing of flue pipes; physical modelling of flue pipes), colinpykett.org.uk.
+- Pykett, C. (2022). *Helpers and Haskells*; *Experiments on a Haskell organ pipe*. colinpykett.org.uk.
+- Haskell, W. E. (1910). US patent for organ pipes with a complementary chamber (Estey Organ Co.).
 - Dickson, W. E. (1882). *Practical Organ-Building*.
 - Vogt, K. (2010). DMA document on Pasi Opus 14, University of Nebraska.
 - Pasi Organ Builders. *Flue Pipes*, *Reed Pipes*, *Mixture Compositions* (scale sheets for Opus 14).
