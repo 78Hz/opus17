@@ -116,7 +116,17 @@ jobs:
         if: runner.os == 'Linux'
         id: asio
         continue-on-error: true
-        run: python3 tools/check_asiosdk.py
+        run: python3 tools/check_asiosdk.py --save asiosdk.zip
+
+      - name: Keep Steinberg's ASIO SDK zip of this run (one day)
+        if: runner.os == 'Linux' && always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 1
+          name: asiosdk-zip
+          path: asiosdk.zip
+          if-no-files-found: ignore
 
       - name: Sign (macOS, ad-hoc)
         if: runner.os == 'macOS'

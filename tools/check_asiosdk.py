@@ -18,6 +18,7 @@ URL = "https://www.steinberg.net/asiosdk"
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--zip", help="use this zip instead of downloading")
+    ap.add_argument("--save", help="keep the downloaded zip here")
     a = ap.parse_args()
     if a.zip:
         data = open(a.zip, "rb").read()
@@ -27,6 +28,8 @@ def main():
             print("downloaded", r.geturl())
             data = r.read()
     print("zip sha256", hashlib.sha256(data).hexdigest(), len(data), "bytes")
+    if a.save:
+        open(a.save, "wb").write(data)
     z = zipfile.ZipFile(io.BytesIO(data))
     names = [n for n in z.namelist() if not n.endswith("/")]
     # the SDK's top folder in the zip (if any), found from a file that is only there once
@@ -48,7 +51,16 @@ def main():
             ours = open(os.path.join(root, f), "rb").read()
             theirs = z.read(match[0])
             same = ours == theirs
-            print(f"{rel}: {'identical' if same else 'DIFFERENT'} ({match[0]})")
+            how = ""
+            if not same:
+                norm = lambda b: b.replace(b"\r\n", b"\n")
+                if norm(ours) == norm(theirs):
+                    how = ": line endings only"
+                else:
+                    ol, tl = norm(ours).split(b"\n"), norm(theirs).split(b"\n")
+                    k = next((i for i in range(min(len(ol), len(tl))) if ol[i] != tl[i]), min(len(ol), len(tl)))
+                    how = f": first difference at line {k + 1}: ours {ol[k][:80] if k < len(ol) else b'(end)'!r} / Steinberg's {tl[k][:80] if k < len(tl) else b'(end)'!r}"
+            print(f"{rel}: {'identical' if same else 'DIFFERENT'} ({match[0]}){how}")
             ok = ok and same
     print("ASIO SDK FILES MATCH STEINBERG'S" if ok else "ASIO SDK FILES DO NOT MATCH")
     return 0 if ok else 1
