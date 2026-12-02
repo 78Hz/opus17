@@ -1,0 +1,27 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build VST3 and standalone
+        run: cmake --build build --config Release --target Opus17_VST3 Opus17_Standalone --parallel
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -Recurse "build/Opus17_artefacts/Release/VST3/Opus 17.vst3" "out/Opus 17.vst3"
+          Copy-Item "build/Opus17_artefacts/Release/Standalone/Opus 17.exe" "out/Opus 17.exe"
+          Copy-Item README.md out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Opus17-windows-x64
+          path: out

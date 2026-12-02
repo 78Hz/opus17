@@ -1,5 +1,4 @@
 build/
-.vs/
-.vscode/
-*.wav
-__pycache__/
+cmake-build*/
+resources/*.wav
+.DS_Store
